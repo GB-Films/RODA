@@ -7025,6 +7025,48 @@ dayplanPointer = {
     }
   }
 
+  function clearDayplanSelection(){
+    dayplanSelectedKey=null;
+    dayplanSelectedKeys.clear();
+    dayplanAnchorKey=null;
+    dayplanPaletteKey=null;
+    dayplanLastTapId=null;
+    dayplanLastTapAt=0;
+    delete el('schedBoard').dataset.selectedItem;
+    window.RodaPlanningMovementView?.clearDay(selectedDayplanDayId);
+  }
+
+  function dismissDayplanDetail(){
+    clearDayplanSelection();
+    renderDayPlan();
+    renderScheduleBoard();
+  }
+
+  document.addEventListener('click',event=>{
+    if(document.body.dataset.rodaView!=='dayplan'||!dayplanSelectedKey)return;
+    const target=event.target;
+    if(!target.closest('#view-dayplan')||target.closest('#dayplanInspector,.dpBlock,.shotPlanRow,.sceneCard,button,a,input,select,textarea,summary,label,[role="button"]'))return;
+    dismissDayplanDetail();
+  });
+
+  document.addEventListener('keydown',event=>{
+    if(document.body.dataset.rodaView!=='dayplan'||!dayplanSelectedKey||event.defaultPrevented||event.isComposing)return;
+    const inspector=el('dayplanInspector');
+    if(inspector.hidden||!inspector.isConnected||dayplanPointer||document.body.classList.contains('shot-plan-dragging')||document.querySelector('dialog[open],#dayplanBlockMenu[open]'))return;
+    if(event.key==='Escape'){
+      event.preventDefault();
+      if(inspector.contains(document.activeElement))document.activeElement.blur();
+      dismissDayplanDetail();
+      return;
+    }
+    if(event.key!=='Delete'||event.repeat||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||isReadOnly('planning'))return;
+    if(event.target.closest('input,textarea,select,[contenteditable],[role="textbox"]')||dayplanSelectedKeys.size!==1)return;
+    const selected=el('dpLane').querySelectorAll('.movement-selected');
+    if([...selected].some(card=>card.dataset.key!==dayplanSelectedKey))return;
+    const remove=inspector.querySelector('#dpi_removeScene');
+    if(remove&&!remove.disabled){event.preventDefault();remove.click();}
+  });
+
   function renderDayplanInspector(d, items){
     const box = el("dayplanInspector");
     if(!box) return;
@@ -7119,7 +7161,7 @@ dayplanPointer = {
       box.dataset.bound = "1";
 
       box.addEventListener("click", (e)=>{
-        if(e.target.closest('#dpCloseInspector')){dayplanSelectedKey=null;dayplanSelectedKeys.clear();dayplanPaletteKey=null;delete el('schedBoard').dataset.selectedItem;renderDayPlan();renderScheduleBoard();return;}
+        if(e.target.closest('#dpCloseInspector')){dismissDayplanDetail();return;}
         if(e.target.closest('#dpi_resetPlanColors')){
           if(isReadOnly('planning'))return;
           for(const day of state.shootDays){day.sceneColors={};for(const block of day.blocks||[])block.color=RodaProductionBlocks.palette.block;}
@@ -7263,9 +7305,8 @@ box.addEventListener("input", (e)=>{
           return;
         }
         if(e.target.id === "dpi_removeScene" && it0.kind==='scene'){
-          d0.sceneIds=(d0.sceneIds||[]).filter(id=>id!==it0.id);
-          delete d0.times[it0.id];delete d0.durations[it0.id];delete d0.sceneColors[it0.id];
-          dayplanSelectedKey=null;dayplanSelectedKeys.clear();delete el('schedBoard').dataset.selectedItem;
+          if(isReadOnly('planning')||!RodaCallSheet.removeScene(d0,it0.id))return;
+          clearDayplanSelection();
           touch();renderDayPlan();renderScheduleBoard();renderSceneBank();renderDayDetail();renderReports();renderReportsDetail();return;
         }
         if(e.target.id === "dpi_delete" && it0.kind==="block"){
@@ -9908,6 +9949,14 @@ el("scriptVerSelect")?.addEventListener("change", ()=>{
     state.scenes.forEach(ensureSceneExtras);
 // Backfill automático para escenas existentes (INT/EXT, Lugar, Momento) a partir del Título/slugline
 let _bf = false;
+const activeScript=state.script.versions.find(version=>version.id===state.script.activeVersionId);
+if(activeScript&&!isReadOnly('breakdown')&&!isReadOnly('script')){
+  const byId=new Map(state.scenes.map(scene=>[scene.id,scene]));
+  for(const source of activeScript.scenes||[]){
+    const scene=byId.get(source.productionSceneId);
+    if(scene&&source.body&&RodaScreenplay.upgradeElements(scene,source))_bf=true;
+  }
+}
 for(const s of (state.scenes||[])){
   if(!s || !s.slugline) continue;
   const ie = sluglineToIntExt(s.slugline);

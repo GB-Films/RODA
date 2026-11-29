@@ -85,6 +85,40 @@
     animals:['perro','gato','caballo','pajaro'],
     extras:['multitud','peatones','clientes','publico','manifestantes','soldados','invitados']
   };
+  // Match production terms and their common script variants; keep the same label across scenes.
+  const productionTerms={
+    props:['disco','caja|cajita','billete','moneda','muñeco|muñequito','auriculares|auricular','radio','dona','consola|playstation|ps2|play 2','botón|botones','bolso','maletín','chip','tarjeta','credencial','micrófono','martini','brazalete','botonera','billetera','bazooka|bazuca','celular|celu'],
+    wardrobe:['gorra','anteojos|gafas|lentes','campera','pantalón|pantalones','remera','zapatilla','chaleco','disfraz','corbata','vestuario'],
+    art:['sillón|sillones','mostrador','escritorio','televisor|tele','butaca','estantería','cortina','vidriera','grafiti|graffiti'],
+    makeup:['maquillaje','sangre falsa','hematoma','magulladura','prótesis','quemadura','rasguño','tatuaje','barba postiza'],
+    sound:['bocina','auricular de comunicación','efectos de sonido|sound effects|sounds effects','alarma','portazo','frenada','sirena policial','voz en off'],
+    sfx:['humo artificial','chispa','pirotecnia','vidrio roto','lluvia artificial'],
+    vfx:['gameplay','chroma|chroma key|pantalla verde','toma IA|tomas IA|primer plano IA','render 3D|modelos 3D','animación','composición digital','pantalla de eliminación'],
+    vehicles:['patrullero','moto de agua','helicóptero','furgoneta','limusina','lancha','avioneta'],
+    animals:['paloma','serpiente','vaca','oveja','loro'],
+    extras:['policías','transeúntes','figurantes','hinchas','guardias','bailarines']
+  };
+  const elementDetectionVersion=1;
+  const termPatterns=Object.entries(productionTerms).flatMap(([category,terms])=>terms.map(term=>{
+    const variants=term.split('|');
+    const pattern=variants.map(value=>normalize(value)+(value.endsWith('s')?'':'(?:s|es)?')).join('|');
+    return {category,label:variants[0],pattern:new RegExp('(?<![\\p{L}\\p{N}])(?:'+pattern+')(?![\\p{L}\\p{N}])','u')};
+  }));
+  function addProductionTerms(elements,text){
+    const normalized=normalize(text);
+    for(const {category,label,pattern} of termPatterns){
+      if(!pattern.test(normalized))continue;
+      const list=elements[category]??=[];
+      if(!list.some(item=>normalize(item)===normalize(label)||pattern.test(normalize(item))))list.push(label);
+    }
+  }
+  function upgradeElements(scene,source){
+    if(scene.elementDetectionVersion>=elementDetectionVersion)return false;
+    scene.elements??={};
+    addProductionTerms(scene.elements,source.body);
+    scene.elementDetectionVersion=elementDetectionVersion;
+    return true;
+  }
   function breakdown(scene){
     const elements=Object.fromEntries(categories.map(c=>[c,[]]));
     const text=String(scene.body||'');
@@ -94,6 +128,7 @@
       const re=new RegExp('(?<![\\p{L}\\p{N}])'+word+'(?:s|es)?(?![\\p{L}\\p{N}])','u');
       const match=normalized.match(re);if(match)add(cat,match[0]);
     }
+    addProductionTerms(elements,text);
     const lines=text.split(/\r?\n/);
     for(let i=0;i<lines.length;i++){
       const line=lines[i].trim();
@@ -156,7 +191,7 @@
     text=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
     return withFormat?{text,format}:text;
   }
-  const api={parserVersion,parse,headingMetadata,categories,labels,breakdown,docsLink,docsText,sceneKey,pdfLines,readFile};
+  const api={elementDetectionVersion,upgradeElements,parserVersion,parse,headingMetadata,categories,labels,breakdown,docsLink,docsText,sceneKey,pdfLines,readFile};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else root.RodaScreenplay=api;
 })(typeof window!=='undefined'?window:globalThis);

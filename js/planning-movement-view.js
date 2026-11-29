@@ -147,5 +147,5 @@
     window.addEventListener('pointercancel',()=>finish(false));window.addEventListener('blur',()=>finish(false));
     window.addEventListener('keydown',e=>{if(!drag&&e.key==='Escape'&&!e.target.matches('input,textarea,select')){selections.clear();paint();}if(drag&&e.key==='Escape'){e.preventDefault();finish(false);}});
   }
-  root.RodaPlanningMovementView={bind};
+  root.RodaPlanningMovementView={bind,clearDay:dayId=>selections.delete(dayId)};
 })(window);
