@@ -75,3 +75,19 @@ test('replacing the active version uses its previous scene snapshot before renum
  const replacement=storeVersion(state.script,{id:'new',scenes:[scene(1,'EXT. JARDÍN - DÍA','Otra escena'),{...a,number:'2'},{...b,number:'3'},{...c,number:'4'}]},{mode:'replace',targetId:'v1'});
  apply(state,replacement,old);assert.equal(state.scenes.find(s=>s.id==='scene-0').number,'2');assert.deepEqual(state.shootDays,plan);
 });
+
+test('el desglose amplía los rubros y respeta correcciones posteriores en guiones ya importados',()=>{
+  const detector=require('../js/screenplay.js');
+  const source={body:'Anita guarda el disco en una cajita. Lleva gorra y lentes. Suena la bocina. Toma IA: render 3D del sillón. Maquillaje de quemadura. Un patrullero pasa junto a los policías.'};
+  const result=detector.breakdown(source);
+  for(const [cat,names] of Object.entries({props:['disco','caja'],wardrobe:['gorra','anteojos'],sound:['bocina'],vfx:['toma IA','render 3D'],art:['sillón'],makeup:['quemadura'],vehicles:['patrullero'],extras:['policías']})){
+    for(const name of names)assert.ok(result[cat].includes(name),name);
+  }
+  assert.ok(!detector.breakdown({body:'La discoteca cierra.'}).props.includes('disco'));
+  const existing={elements:{props:['Caja especial'],cast:['ANITA']}};
+  assert.ok(detector.upgradeElements(existing,source));
+  existing.elements.props=existing.elements.props.filter(item=>item!=='disco');
+  assert.equal(detector.upgradeElements(existing,source),false);
+  assert.deepEqual(existing.elements.cast,['ANITA']);
+  assert.deepEqual(existing.elements.props,['Caja especial']);
+});

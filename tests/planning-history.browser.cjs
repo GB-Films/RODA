@@ -34,10 +34,21 @@ const output=process.env.RODA_PLANNING_QA_DIR||fs.mkdtempSync(path.join(os.tmpdi
   // Reproduce the shared header's !important display rule, also in standalone Roda.
   await page.addStyleTag({content:'.studio-global-header.studio-shared-header{display:flex!important;background:#050505;color:white;}'});
   if(studio)await page.evaluate(()=>{StorageLayer.sharedRevisions=()=>({core:0,script:0});window.RodaTeamSync={create:options=>{window.testTeam=options;return {notify(){},refresh(){},async flush(){}};}};});
-  for(const f of ['dialogs','roda-policy','roda-access','cast','script-pages','script-document','screenplay','script-revisions','script-history','utils','day-swap','production-blocks','collaboration','live-view','planning-history','day-navigation','shot-planning','shot-planning-view','planning-movement','planning-movement-view','app'].filter(f=>fs.existsSync(path.join(appRoot,'js',f+'.js'))))await page.addScriptTag({url:'js/'+f+'.js'});
+  for(const f of ['dialogs','roda-policy','roda-access','cast','call-sheet','form-autosave','script-pages','script-document','screenplay','script-revisions','script-history','utils','day-swap','production-blocks','collaboration','live-view','planning-history','day-navigation','shot-planning','shot-planning-view','planning-movement','planning-movement-view','app'].filter(f=>fs.existsSync(path.join(appRoot,'js',f+'.js'))))await page.addScriptTag({url:'js/'+f+'.js'});
   await page.waitForFunction(isStudio=>isStudio?!!window.RODA_READY:!document.body.classList.contains('bootLoading'),studio);await page.evaluate(()=>{document.querySelector('.shell').hidden=false;window.RodaAccess?.bind();});
   }
   await boot(seed);
+  await page.getByRole('button',{name:'Plan de Rodaje',exact:true}).click();
+  const scene=page.locator('#dpLane .dpBlock[data-id="a"]'),inspector=page.locator('#dayplanInspector');
+  await scene.click();assert.ok(await inspector.isVisible());
+  await page.locator('#dpTimeCol').click({position:{x:5,y:10}});assert.ok(await inspector.isHidden());
+  await scene.click();await page.keyboard.press('Escape');assert.ok(await inspector.isHidden());
+  await scene.click();await page.locator('#dpi_time').focus();await page.keyboard.press('Delete');
+  assert.equal(await scene.count(),1);
+  await page.keyboard.press('Escape');await scene.click();await page.keyboard.press('Delete');
+  assert.equal(await scene.count(),0);assert.ok(await inspector.isHidden());
+  await page.locator('#btnDayplanUndo').click();assert.equal(await scene.count(),1);
+  await page.evaluate(()=>sessionStorage.clear());await page.reload();await boot(seed);
   const current=()=>page.evaluate(()=>structuredClone(savedState)),layout=state=>JSON.stringify(state.shootDays,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value);
   await page.getByRole('button',{name:'Plan de Rodaje',exact:true}).click();await page.locator('#dayplanView').selectOption('compact');
   const daily=id=>page.locator('#dpLane .dpBlock[data-id="'+id+'"]'),general=id=>page.locator('#schedBoard .schedBlock[data-item-id="'+id+'"]');

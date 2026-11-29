@@ -51,7 +51,7 @@
       if(!existing&&prior){const candidates=byKey.get(sceneKey(prior));if(candidates?.length===1)existing=candidates[0];}
       if(existing&&used.has(existing.id))existing=null;
       const slugline=String(sc.slugline||existing?.slugline||'').trim(),meta=headingMetadata(slugline),detected=breakdown(sc);
-      const values={number:String(sc.number||'').replace(/^0+(?=\d)/,'').toUpperCase(),chapter:sc.chapter??'',slugline,intExt:sc.intExt||meta.intExt||existing?.intExt||'',location:sc.location||meta.location||existing?.location||'',timeOfDay:normalizeTOD(sc.timeOfDay||meta.timeOfDay||existing?.timeOfDay||''),summary:String(sc.body??sc.summary??existing?.summary??'').trim(),scriptVersionId:version.id};
+      const values={number:String(sc.number||'').replace(/^0+(?=\d)/,'').toUpperCase(),chapter:sc.chapter??'',slugline,intExt:sc.intExt||meta.intExt||existing?.intExt||'',location:sc.location||meta.location||existing?.location||'',timeOfDay:normalizeTOD(sc.timeOfDay||meta.timeOfDay||existing?.timeOfDay||''),summary:String(sc.body??sc.summary??existing?.summary??'').trim(),scriptVersionId:version.id,elementDetectionVersion:root.RodaScreenplay?.elementDetectionVersion};
       if(existing){
         const cast=root.RodaCast?.resolveScene(sc,detected.cast||[],existing,state.script.castAliases||[]);
         Object.assign(existing,values);existing.elements??={};
