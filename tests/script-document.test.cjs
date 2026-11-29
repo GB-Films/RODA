@@ -22,6 +22,24 @@ test('Google Docs imports nested tabs and latest styled text into one screenplay
  const scenes=require('../js/screenplay.js').parse(formatted.text);assert.equal(scenes.length,2);assert.equal(scenes[1].number,'2');
 });
 
+test('Google Docs keeps per-run ink and highlighting, including inherited and reset colors',()=>{
+ const context={window:{}};vm.createContext(context);vm.runInContext(fs.readFileSync(require.resolve('../js/script-document.js'),'utf8'),context);
+ const color=rgbColor=>({color:{rgbColor}});
+ const normal={namedStyleType:'NORMAL_TEXT',textStyle:{foregroundColor:color({green:0.6}),backgroundColor:color({red:1,green:1})}};
+ const run=(content,textStyle)=>({textRun:{content,textStyle}});
+ const doc={namedStyles:{styles:[normal]},body:{content:[{paragraph:{elements:[
+  run('Heredado '),run('violeta ',{foregroundColor:color({red:.5,blue:1}),backgroundColor:{}}),
+  run('negro ',{foregroundColor:color({})}),run('inválido\n',{foregroundColor:color({red:8})})
+ ]}}]}};
+ const result=context.window.RodaScriptDocument.docsFormat(doc);
+ assert.equal(result.text,'Heredado violeta negro inválido');
+ const styles=result.format.blocks[0].runs.map(r=>r.style);
+ assert.deepEqual(JSON.parse(JSON.stringify(styles)),[
+  {color:'#009900',backgroundColor:'#ffff00'},{color:'#8000ff'},
+  {color:'#000000',backgroundColor:'#ffff00'},{backgroundColor:'#ffff00'}
+ ]);
+});
+
 test('Google page geometry and explicit breaks remain available to the reading-page fallback',()=>{
  const context={window:{}};vm.createContext(context);vm.runInContext(fs.readFileSync(require.resolve('../js/script-document.js'),'utf8'),context);
  const result=context.window.RodaScriptDocument.docsFormat({documentStyle:{documentSize:{width:{magnitude:595},height:{magnitude:842}},marginTop:{magnitude:50},marginLeft:{magnitude:60}},body:{content:[{paragraph:{paragraphStyle:{pageBreakBefore:true},elements:[{textRun:{content:'1. INT. CASA - DÍA\n'}}]}}]}});

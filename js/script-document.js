@@ -5,6 +5,7 @@
   const documentText=blocks=>blocks.map(textOf).join('\n\n').trim();
   const point=(value,min=-200,max=300)=>Math.max(min,Math.min(max,Number(value)||0));
   const font=value=>String(value||'').replace(/[^\p{L}\p{N} _-]/gu,'').slice(0,80);
+  const hexColor=value=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value);
   function applyStyle(node,s={}){
     if(['left','right','center','justify'].includes(s.align))node.style.textAlign=s.align;
     for(const [key,css] of [['left','marginLeft'],['right','marginRight'],['indent','textIndent'],['before','marginTop'],['after','marginBottom']])if(Number.isFinite(s[key]))node.style[css]=['left','right','indent'].includes(key)?`clamp(-20%, ${point(s[key])}pt, ${key==='right'?25:40}%)`:point(s[key])+'pt';
@@ -15,6 +16,8 @@
     if(typeof s.bold==='boolean')node.style.fontWeight=s.bold?'700':'400';
     if(typeof s.italic==='boolean')node.style.fontStyle=s.italic?'italic':'normal';
     if(typeof s.underline==='boolean')node.style.textDecoration=s.underline?'underline':'none';
+    if(hexColor(s.color))node.style.color=s.color;
+    if(hexColor(s.backgroundColor))node.style.backgroundColor=s.backgroundColor;
   }
   async function zipXML(buffer,name){
     const bytes=new Uint8Array(buffer),v=new DataView(buffer);let end=-1;
@@ -44,10 +47,19 @@
   const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const child=(node,name)=>Array.from(node?.children||[]).find(n=>n.localName===name&&n.namespaceURI===W);
   const attr=(node,name)=>node?.getAttributeNS(W,name);
+  function wordColor(value){
+    const color='#'+value;
+    return hexColor(color)?color.toLowerCase():undefined;
+  }
   function runStyle(node){
     const s={};for(const [name,key] of [['b','bold'],['i','italic'],['u','underline']]){const n=child(node,name);if(n)s[key]=!['0','false','off','none'].includes(attr(n,'val'));}
     const size=attr(child(node,'sz'),'val');if(size!==null&&size!==undefined)s.size=Number(size)/2;
-    const fonts=child(node,'rFonts'),family=attr(fonts,'ascii')||attr(fonts,'hAnsi');if(family)s.font=font(family);return s;
+    const fonts=child(node,'rFonts'),family=attr(fonts,'ascii')||attr(fonts,'hAnsi');if(family)s.font=font(family);
+    const foreground=child(node,'color');
+    if(foreground)s.color=wordColor(attr(foreground,'val'))||null;
+    const shading=child(node,'shd');
+    if(shading)s.backgroundColor=wordColor(attr(shading,'fill'))||null;
+    return s;
   }
   function paraStyle(node){
     const s={},align=attr(child(node,'jc'),'val');if(child(node,'pageBreakBefore'))s.breakBefore=!['0','false','off'].includes(attr(child(node,'pageBreakBefore'),'val'));if(align)s.align=({start:'left',end:'right',both:'justify'})[align]||align;
@@ -90,7 +102,23 @@
   }
   function docsFormat(doc){
     const blocks=[],tabTitles=[];
-    function textStyle(s={}){const out={};for(const key of ['bold','italic','underline'])if(typeof s[key]==='boolean')out[key]=s[key];if(s.weightedFontFamily?.fontFamily)out.font=font(s.weightedFontFamily.fontFamily);if(s.fontSize?.magnitude)out.size=s.fontSize.magnitude;return out;}
+    function docsColor(optional){
+      const rgb=optional?.color?.rgbColor;
+      if(!rgb||typeof rgb!=='object'||Array.isArray(rgb))return undefined;
+      const channels=['red','green','blue'].map(channel=>rgb[channel]??0);
+      if(channels.some(value=>!Number.isFinite(value)||value<0||value>1))return undefined;
+      return '#'+channels.map(value=>Math.round(value*255).toString(16).padStart(2,'0')).join('');
+    }
+    function textStyle(s={}){
+      const out={};
+      for(const key of ['bold','italic','underline'])if(typeof s[key]==='boolean')out[key]=s[key];
+      if(s.weightedFontFamily?.fontFamily)out.font=font(s.weightedFontFamily.fontFamily);
+      if(s.fontSize?.magnitude)out.size=s.fontSize.magnitude;
+      const color=docsColor(s.foregroundColor),backgroundColor=docsColor(s.backgroundColor);
+      if(color)out.color=color;
+      if(backgroundColor)out.backgroundColor=backgroundColor;
+      return out;
+    }
     function paragraphStyle(s={}){const out={};if(s.alignment)out.align=({START:'left',END:'right',CENTER:'center',JUSTIFIED:'justify'})[s.alignment];for(const [key,to] of [['indentStart','left'],['indentEnd','right'],['spaceAbove','before'],['spaceBelow','after']])if(s[key])out[to]=s[key].magnitude||0;if(s.indentFirstLine)out.indent=(s.indentFirstLine.magnitude||0)-(s.indentStart?.magnitude||0);if(s.lineSpacing)out.line=s.lineSpacing/100;if(s.pageBreakBefore)out.breakBefore=true;return out;}
     function content(items,named){for(const item of items||[]){
       if(item.paragraph){const p=item.paragraph,normal=named.find(n=>n.namedStyleType==='NORMAL_TEXT')||{},style=named.find(n=>n.namedStyleType===p.paragraphStyle?.namedStyleType)||{};
