@@ -190,3 +190,9 @@ La integración de Studio permite Con intérprete, Interpretado por alguien del 
 ### Roda 1.58.0 · Selector de intérprete
 
 La integración de Studio usa un selector único con búsqueda, Cast primero y Equipo técnico después. Dos casillas reemplazan Realización: VFX / IA y Producción / equipo. El modelo conserva a la persona asignada al desmarcar Producción, permite elegir cualquier persona activa desde assignPerformer y mantiene las citaciones. La interfaz del editor legado continúa independiente.
+
+## Traspaso desde Trama
+
+`js/trama-transfer.mjs` comparte el contrato de recepción con GB Studio: paquete de sesión de un solo uso, origen/pestaña compartidos, cuenta y proyecto exactos, vencimiento de 30 minutos y máximo de 250 KB. La URL sólo lleva una identidad aleatoria. `createTramaImporter` llama al adaptador `RODA_TRAMA_ADAPTER` del importador real, conserva escenas y reparto, exige edición de guion y desglose, rechaza un proyecto con otro guion y elimina el paquete sólo después de confirmar el guardado. Si falla la sincronización, el reintento reconoce la versión por `source.tramaTransfer`, sin volver a importarla.
+
+La integración y creación de proyectos de Studio viven en GB-Films/GB-Studio; el editor independiente no abre por sí solo sesiones de Studio ni recibe paquetes de otras cuentas. Pruebas: `node --test tests/trama-transfer.test.mjs`.
