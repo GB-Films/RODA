@@ -12,3 +12,21 @@ test('real-import adapter survives a failed flush and never duplicates an import
   await assert.rejects(()=>apply(p),/offline/);await apply(p);assert.equal(imports,1);assert.equal(flushes,2);assert.equal(active,2);
   edit=false;await assert.rejects(()=>apply(p),/permiso/);
 });
+
+import {linkTramaVersion} from '../js/trama-transfer.mjs';
+test('link a script, retry a failed sync, update and reject read-only access', async()=>{
+  const versions=[];
+  let fail=true;
+  const adapter={canEdit:()=>true,active:()=>versions.at(-1),
+    append:async(rawText,source)=>versions.push({rawText,source}),
+    flush:async()=>{if(fail)throw Error('offline')}};
+  const run=text=>linkTramaVersion(adapter,'folder',{id:'script',title:'Guion'},()=>text);
+  await assert.rejects(run('A'),/offline/);
+  fail=false;
+  assert.equal(await run('A'),false);
+  assert.equal(await run('B'),true);
+  adapter.canEdit=()=>false;
+  await assert.rejects(run('C'),/permiso/);
+  assert.deepEqual(versions.map(v=>v.rawText),['A','B']);
+  assert.equal(versions[1].source.tramaProject,'folder');
+});

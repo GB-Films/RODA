@@ -37,3 +37,18 @@ export function createTramaImporter({context,canEdit,versions,importText,activat
     try{return await running;}finally{running=null;}
   };
 }
+
+// Studio supplies authenticated reads and its own versioned screenplay importer.
+export async function linkTramaVersion(adapter, projectId, script, toRoda) {
+  if (!adapter.canEdit()) throw Error('Necesitás permiso para editar el guion y el desglose.');
+  const text = toRoda(script).trim();
+  const active = adapter.active();
+  const source = {type:'trama', name:script.title || 'Guion de Trama',
+    tramaProject:projectId, tramaScript:script.id, tramaVersion:script.version || ''};
+  const same = active?.source?.tramaProject === projectId &&
+    active.source.tramaScript === script.id && active.source.tramaVersion === source.tramaVersion &&
+    active.source.name === source.name && active.rawText?.trim() === text;
+  if (!same && !await adapter.append(text, source)) throw Error('No se pudo crear la versión.');
+  await adapter.flush();
+  return !same;
+}
