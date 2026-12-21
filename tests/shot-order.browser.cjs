@@ -57,7 +57,18 @@ const output=process.env.RODA_PLANNING_QA_DIR||fs.mkdtempSync(path.join(os.tmpdi
   const saved=()=>page.evaluate(()=>structuredClone(savedState));
   const baseline=await saved();const initialShots=structuredClone(baseline.scenes[0].shots);
   const assertSafe=async()=>{const data=await saved();assert.deepEqual(data.shootDays,baseline.shootDays,'reordering never changes the shooting plan or completion IDs');assert.deepEqual([...data.scenes[0].shots].sort((a,b)=>a.id.localeCompare(b.id)),initialShots,'durations, descriptions and references stay with the same IDs');assert.deepEqual(data.scenes.slice(1),baseline.scenes.slice(1));};
-  const drag=async(from,to,after)=>{const a=await grip(from).boundingBox(),b=await row(to).boundingBox();await page.mouse.move(a.x+a.width/2,a.y+a.height/2);await page.mouse.down();await page.mouse.move(b.x+50,after?b.y+b.height-6:b.y+6,{steps:8});assert.equal(await scene.locator('.shotDragging').count(),1);assert.equal(await scene.locator(after?'.shotDropAfter':'.shotDropBefore').count(),1);await page.mouse.up();};
+  const drag=async(from,to,after)=>{
+    await grip(from).scrollIntoViewIfNeeded();const a=await grip(from).boundingBox();
+    await page.mouse.move(a.x+a.width/2,a.y+a.height/2);await page.mouse.down();
+    const region=await page.locator('.shotlistMain').boundingBox();let b=await row(to).boundingBox();
+    let targetY=after?b.y+b.height-6:b.y+6;
+    if(targetY>region.y+region.height-64||targetY<region.y+64){
+      await page.mouse.move(b.x+50,targetY>region.y+region.height/2?region.y+region.height-8:region.y+8,{steps:8});
+      await page.waitForFunction(({to,after})=>{const r=document.querySelector('tr[data-shot-id="'+to+'"]').getBoundingClientRect(),v=document.querySelector('.shotlistMain').getBoundingClientRect(),y=after?r.bottom-6:r.top+6;return y>=v.top+64&&y<=v.bottom-64;},{to,after});
+      b=await row(to).boundingBox();targetY=after?b.y+b.height-6:b.y+6;
+    }
+    await page.mouse.move(b.x+50,targetY);assert.equal(await scene.locator('.shotDragging').count(),1);assert.equal(await scene.locator(after?'.shotDropAfter':'.shotDropBefore').count(),1);await page.mouse.up();
+  };
   assert.deepEqual(await order(),['a','b','c']);
   await drag('c','a',false);assert.deepEqual(await order(),['c','a','b']);assert.deepEqual((await clocks()).slice(1),['08:00','08:05','08:15']);await assertSafe();
   assert.equal(await row('a').locator('input[type=checkbox]').isChecked(),true);assert.equal(await row('a').locator('.shotThumbImg').getAttribute('src'),initialShots[0].thumbUrl);
@@ -91,6 +102,14 @@ const output=process.env.RODA_PLANNING_QA_DIR||fs.mkdtempSync(path.join(os.tmpdi
     await grip('a').press('ArrowUp');assert.deepEqual(await order(),['a','b','c'],'Shotlist editors can reorder without needing Planning edit access');
     assert.deepEqual((await saved()).shootDays,persisted.shootDays);
   }
+  // Local projects keep an inline reference without an external account.
+  const png=await page.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1]);
+  await row('c').locator('.shotThumbFile').setInputFiles({name:'foto.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  await page.waitForFunction(()=>savedState.scenes[0].shots.some(sh=>sh.id==='c'&&sh.thumbUrl?.startsWith('data:image/jpeg;base64,')));
+  await row('c').locator('img.shotThumbImg').evaluate(img=>img.decode());
+  await page.evaluate(()=>{window.printSnapshot=null;});
+  await page.locator('#btnShotPrint').click();
+  await page.waitForFunction(()=>window.printSnapshot?.includes('class="productionShotImage" src="data:image/jpeg;base64,'));
   // Concurrent edits to a shot survive an independent reorder of the same scene.
   require(path.join(appRoot,'js','collaboration.js'));
   const local=structuredClone(baseline),remote=structuredClone(baseline);

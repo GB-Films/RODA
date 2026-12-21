@@ -663,6 +663,16 @@ window.StorageLayer = (function(){
     saveLocal,
     loadCfg,
     saveCfg,
+    async shotImage(id,jpeg){
+      const projectId=getActiveProjectId();
+      if(loadCfg().backend!=='firebase')throw Error('Firebase no disponible.');
+      const store=fb.storeMod;
+      const ref=store.doc(fb.db,firebaseCollectionName(),projectId,'data','shot-'+id);
+      if(jpeg)await store.setDoc(ref,{jpeg});
+      const result=jpeg?id:(await store.getDoc(ref)).data()?.jpeg;
+      if(projectId!==getActiveProjectId())throw Error('Cambió el proyecto.');
+      return result;
+    },
     jsonbinGet,
     jsonbinPut,
     readProject,
