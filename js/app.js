@@ -1412,78 +1412,10 @@ function ensureDayShotsDone(d){
 }
 
 
-// ======= Shot thumbnails (Cloudinary) =======
+// ======= Shot references =======
 const SHOT_THUMB_MAX_W = 512;
 const SHOT_THUMB_JPEG_Q = 0.78;
 const _shotThumbUploading = Object.create(null);
-
-function _projKey(){
-  const t = String(state?.meta?.title || "proyecto").toLowerCase().trim();
-  return t.replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"") || "proyecto";
-}
-function _cloudKey(suffix){ return `gb_cloudinary_${_projKey()}_${suffix}`; }
-
-function getCloudinaryCfg(){
-  try{
-    return {
-      cloudName: localStorage.getItem(_cloudKey("cloud")) || "",
-      preset: localStorage.getItem(_cloudKey("preset")) || "",
-      // Si el preset ya define carpeta, dejar "folder" vacio evita sobreescribirla.
-      folder: localStorage.getItem(_cloudKey("folder")) || ""
-    };
-  }catch(_e){
-    return { cloudName:"", preset:"", folder:"" };
-  }
-}
-function setCloudinaryCfg(cfg){
-  try{
-    if(cfg.cloudName) localStorage.setItem(_cloudKey("cloud"), cfg.cloudName);
-    if(cfg.preset) localStorage.setItem(_cloudKey("preset"), cfg.preset);
-    // Permite limpiar folder seteando "".
-    if(Object.prototype.hasOwnProperty.call(cfg, "folder")){
-      localStorage.setItem(_cloudKey("folder"), String(cfg.folder || ""));
-    }
-  }catch(_e){}
-}
-
-// Defaults por proyecto (sin prompts)
-const CLOUDINARY_DEFAULTS = [
-  { re: /(\bla\s*casona\b|\bcasona\b)/i, cloudName: "dewvybiwp", preset: "ProduccionLC", folder: "" },
-  { re: /(\bjubilada\b|\bpeligrosa\b|\bjyp\b)/i, cloudName: "dewvybiwp", preset: "ProduccionJYP", folder: "" }
-];
-
-function _guessCloudinaryCfgForProject(){
-  const title = String(state?.meta?.title || "");
-  for(const d of CLOUDINARY_DEFAULTS){
-    if(d.re && d.re.test(title)){
-      return { cloudName: d.cloudName, preset: d.preset, folder: (typeof d.folder === "string") ? d.folder : "" };
-    }
-  }
-  return null;
-}
-
-async function ensureCloudinaryCfg(){
-  const cur = getCloudinaryCfg();
-  if(cur.cloudName && cur.preset) return cur;
-
-  // Si conocemos el proyecto, autoconfigurar
-  const guess = _guessCloudinaryCfgForProject();
-  if(guess && guess.cloudName && guess.preset){
-    setCloudinaryCfg(guess);
-    return Object.assign(cur, guess);
-  }
-
-  const cloudName = await RodaDialogs.prompt({title:'Configurar imágenes',label:'Nombre de la cuenta de Cloudinary',value:cur.cloudName||'',required:true,confirmLabel:'Continuar'});
-  if(!cloudName) return null;
-  const preset = await RodaDialogs.prompt({title:'Configurar imágenes',label:'Preset de carga de Cloudinary',value:cur.preset||'',required:true,confirmLabel:'Continuar'});
-  if(!preset) return null;
-  const folder = await RodaDialogs.prompt({title:'Configurar imágenes',label:'Carpeta (opcional)',value:cur.folder||'',confirmLabel:'Guardar configuración'});
-  if(folder===null||isReadOnly())return null;
-  const cfg = { cloudName: String(cloudName).trim(), preset: String(preset).trim(), folder: String(folder).trim() };
-  setCloudinaryCfg(cfg);
-  toast("Cloudinary configurado ✅");
-  return cfg;
-}
 
 function _fileToImage(file){
   return new Promise((resolve, reject)=>{
@@ -1521,47 +1453,85 @@ async function makeThumbnailBlob(file, maxW=SHOT_THUMB_MAX_W, quality=SHOT_THUMB
 }
 
 
-async function uploadThumbToCloudinary(file, cfg){
-  const blob = await makeThumbnailBlob(file);
-  const fd = new FormData();
-  fd.append("file", blob, "thumb.jpg");
-  fd.append("upload_preset", cfg.preset);
-  if(cfg.folder) fd.append("folder", cfg.folder);
+const shotImageCache = new Map();
+const shotImagePrefix = 'roda-image:';
 
-  const url = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/upload`;
-  const res = await fetch(url, { method:"POST", body: fd });
-  const data = await res.json().catch(()=> ({}));
-  if(!res.ok || !data.secure_url) throw new Error(data?.error?.message || "Upload falló");
-  return data.secure_url;
+function shotImageAttr(url){
+  return String(url).startsWith(shotImagePrefix)
+    ? 'data-shot-image="'+esc(url.slice(shotImagePrefix.length))+'"'
+    : 'src="'+esc(url)+'"';
 }
 
-async function setShotThumb(sh, file){
-  if(!sh || !file) return;
-  if(isReadOnly()){ toast("Modo lector 🔒 (desbloqueá para editar)"); return; }
-  const cfg = await ensureCloudinaryCfg();
-  if(!cfg||isReadOnly()) return;
+function shotImageKey(id){
+  return JSON.stringify([window.RODA_STUDIO?.userUid,StorageLayer.getActiveProjectId(),id]);
+}
 
-  _shotThumbUploading[sh.id] = true;
+async function loadShotImages(root, printing=false){
+  const images=Array.from(root?.querySelectorAll('img[data-shot-image]')||[]);
+  await Promise.all(images.map(async img=>{
+    const id=img.dataset.shotImage, key=shotImageKey(id);
+    try{
+      if(!/^[a-f0-9]{64}$/.test(id))throw Error('Referencia inválida');
+      if(!shotImageCache.has(key))shotImageCache.set(key,StorageLayer.shotImage(id));
+      const jpeg=await shotImageCache.get(key);
+      if(!jpeg||key!==shotImageKey(id))throw Error('Referencia no disponible');
+      img.src='data:image/jpeg;base64,'+jpeg;
+      if(printing)await img.decode();
+    }catch(error){
+      shotImageCache.delete(key);
+      img.alt='Referencia no disponible';
+      if(printing)throw error;
+    }
+  }));
+}
+
+async function setShotThumb(sh,file){
+  if(!sh||!file||_shotThumbUploading[sh.id])return;
+  if(isReadOnly('shotlist')||isReadOnly())return toast('Solo tenés permiso de lectura.');
+  if(!file.type.startsWith('image/')||file.size>20*1024*1024)return toast('Elegí una imagen de hasta 20 MB.');
+  const original=sh.thumbUrl, project=shotImageKey('');
+  const active=()=>project===shotImageKey('')&&!isReadOnly('shotlist')&&!isReadOnly()&&
+    sh.thumbUrl===original&&state.scenes.some(scene=>scene.shots?.includes(sh));
+  _shotThumbUploading[sh.id]=true;
   try{
-    toast("Subiendo miniatura…");
-    const url = await uploadThumbToCloudinary(file, cfg);
-    sh.thumbUrl = url;
-    sh.thumbUpdatedAt = new Date().toISOString();
+    toast('Preparando referencia…');
+    const blob=await makeThumbnailBlob(file);
+    if(blob.size>262144)return toast('La imagen es demasiado compleja. Probá con otra.');
+    const data=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    if(!active())return toast('Cambió el plano o tu acceso. Volvé a seleccionar la referencia.');
+    let url=data;
+    const cfg=StorageLayer.loadCfg();
+    if(cfg.backend!=='local'||window.RODA_STUDIO?.accessPath){
+      const jpeg=data.split(',')[1];
+      const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+      const id=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+      if(!active())return toast('Cambió el plano o tu acceso. Volvé a seleccionar la referencia.');
+      if(await StorageLayer.shotImage(id,jpeg)!==id)throw Error('No se confirmó la referencia.');
+      if(!active())return toast('Cambió el plano o tu acceso. Volvé a seleccionar la referencia.');
+      shotImageCache.set(shotImageKey(id),jpeg);
+      url=shotImagePrefix+id;
+    }
+    sh.thumbUrl=url;
+    sh.thumbUpdatedAt=new Date().toISOString();
     touch();
-    try{ renderShotsEditor(); }catch(_e){}
-    try{ renderShotList(); }catch(_e){}
-    toast("Miniatura cargada ✅");
-  }catch(e){
-    console.error(e);
-    toast("No pude subir la miniatura ❌");
+    toast('Referencia agregada');
+  }catch(error){
+    console.error(error);
+    toast('No se pudo cargar la referencia. Revisá la imagen, la conexión y tus permisos.');
   }finally{
     delete _shotThumbUploading[sh.id];
-    try{ renderShotsEditor(); }catch(_e){}
-    try{ renderShotList(); }catch(_e){}
+    if(project===shotImageKey('')){
+      renderShotsEditor();
+      renderShotList();
+    }
   }
 }
 
-  
   // ======= Call times (Cast/Crew) =======
   function normalizeHHMM(val){
     const t = String(val||"").trim();
@@ -2701,7 +2671,7 @@ function setupScheduleWheelScroll(){
       const uploading = !!_shotThumbUploading[sh.id];
       const thumbInner = uploading
         ? `<div class="muted small">Subiendo…</div>`
-        : (hasThumb ? `<img class="shotThumbImg" src="${esc(sh.thumbUrl)}" alt="thumb"/>` : `<div class="muted small">Cargar imagen</div>`);
+        : (hasThumb ? `<img class="shotThumbImg" ${shotImageAttr(sh.thumbUrl)} alt="thumb"/>` : `<div class="muted small">Cargar imagen</div>`);
 
       const tr = document.createElement("details");
       tr.className='bdShotCard';tr.dataset.shotId=sh.id;tr.open=opened.has(sh.id)||openShotId===sh.id;
@@ -2749,6 +2719,7 @@ function setupScheduleWheelScroll(){
 
       // Thumb controls
       const drop = tr.querySelector(".shotThumbDrop");
+      loadShotImages(drop);
       const clear = tr.querySelector(".shotThumbClear");
       const fileIn = tr.querySelector(".shotThumbFile");
 
@@ -7636,7 +7607,7 @@ function renderShotList(){
           const uploading = !!_shotThumbUploading[sh.id];
           const thumbInner = uploading
             ? `<div class="muted small">Subiendo…</div>`
-            : (hasThumb ? `<img class="shotThumbImg" src="${esc(sh.thumbUrl)}" alt="thumb"/>` : `<div class="muted small">Sin imagen</div>`);
+            : (hasThumb ? `<img class="shotThumbImg" ${shotImageAttr(sh.thumbUrl)} alt="thumb"/>` : `<div class="muted small">Sin imagen</div>`);
 
           const tr = document.createElement("tr");
           tr.dataset.shotId=sh.id;tr.dataset.sceneId=sid;
@@ -7728,6 +7699,7 @@ function renderShotList(){
 
           // Thumb controls
           const drop = tr.querySelector(".shotThumbDrop");
+          loadShotImages(drop);
           const pick = tr.querySelector(".shotThumbPick");
           const clear = tr.querySelector(".shotThumbClear");
           const fileIn = tr.querySelector(".shotThumbFile");
@@ -7876,7 +7848,10 @@ grid.appendChild(cell);
       elements:{host:'reportElementsDetail',html:()=>d?buildElementsByScenePrintPage(d,{title:'Elementos por escena'}):'',className:'gbPrintingElements',landscape:true,margin:12}
     };
     const spec=specs[reportsTab]||specs.callsheet;
-    if(window.RodaWorkspace)RodaWorkspace.preview(el(spec.host),{...spec,html:spec.html()});
+    if(window.RodaWorkspace){
+      RodaWorkspace.preview(el(spec.host),{...spec,html:spec.html()});
+      if(reportsTab==='shotlist')loadShotImages(el(spec.host)?.querySelector('iframe')?.contentDocument);
+    }
   }
 
   function buildElementsByScenePrintPage(d, opts={}){
@@ -8427,7 +8402,7 @@ function renderReportDayplanDetail(d){
           <td class="productionNumber">${esc(owner.number||'—')}</td><td class="productionNumber">${number}</td>
           <td class="productionClock"><b>${esc(fmtClockFromCall(d.callTime||'08:00',at))}</b><span>${esc(fmtClockFromCall(d.callTime||'08:00',at+dur))}</span></td>
           <td>${esc(formatDuration(dur))}</td><td>${esc(normalizeShotType(sh.type)||sh.type||'Plano')}</td>
-          ${hasImages?`<td>${sh.thumbUrl?`<img class="productionShotImage" src="${esc(sh.thumbUrl)}" alt="Referencia del plano ${number}">`:''}</td>`:''}
+          ${hasImages?`<td>${sh.thumbUrl?`<img class="productionShotImage" ${shotImageAttr(sh.thumbUrl)} alt="Referencia del plano ${number}">`:''}</td>`:''}
           <td class="productionDescription">${esc(sh.desc||'')}</td></tr>`;
       }).join('');
       out+=`<table class="productionReportTable productionShotTable"><colgroup><col style="width:9mm"><col style="width:16mm"><col style="width:14mm"><col style="width:22mm"><col style="width:20mm"><col style="width:32mm">${hasImages?'<col style="width:32mm">':''}<col></colgroup><thead><tr class="productionPrintGutter" aria-hidden="true"><th colspan="${columns}"></th></tr>
@@ -8539,6 +8514,7 @@ function renderReportDayplanDetail(d){
 
 
 async function printShotlistByDayId(dayId){
+    if(Object.keys(_shotThumbUploading).length)return toast('Esperá a que termine la carga de referencias.');
     await window.GBStudioDesign?.preparePrint();
     const d = dayId ? getDay(dayId) : null;
     if(!d){ toast("Elegí un día con rodaje"); return; }
@@ -8550,6 +8526,8 @@ async function printShotlistByDayId(dayId){
     document.body.classList.add("gbPrintingShotlist");
     setPrintOrientation("landscape", 12);
     try{
+      try{await loadShotImages(root,true);}
+      catch{toast('No se pudo cargar una referencia para el PDF. Volvé a intentar.');return;}
       await waitForImages(root, 2500);
       window.print();
     } finally { clearPrintOrientation(); cleanupGbPrintRoot(); }
